@@ -273,5 +273,6 @@ src/*.js.map
 dist/
 
 output/
+/.fallout/temp/
 
 coverage/

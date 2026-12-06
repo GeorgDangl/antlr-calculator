@@ -1,61 +1,63 @@
-using Nuke.Common;
-using Nuke.Common.Execution;
-using Nuke.Common.Tools.GitVersion;
-using static Nuke.Common.IO.FileSystemTasks;
-using static Nuke.Common.Tools.Npm.NpmTasks;
-using static Nuke.Common.ChangeLog.ChangelogTasks;
-using static Nuke.Common.IO.TextTasks;
-using static Nuke.GitHub.GitHubTasks;
-using Nuke.GitHub;
-using Nuke.Common.Git;
+using Fallout.Common;
+using Fallout.Common.CI.Jenkins;
+using Fallout.Common.Execution;
+using Fallout.Common.Git;
+using Fallout.Common.IO;
+using Fallout.Common.Tooling;
+using Fallout.Common.Tools.AzureKeyVault;
+using Fallout.Common.Tools.GitVersion;
+using Fallout.Common.Tools.Slack;
+using Fallout.Common.Tools.Teams;
+using Fallout.GitHub;
+using Serilog;
 using System;
-using System.Linq;
-using Nuke.Common.IO;
-using System.IO.Compression;
-using System.Text;
-using System.Net.Http;
-using Nuke.Common.Tools.AzureKeyVault.Attributes;
-using Nuke.Common.Tools.AzureKeyVault;
-using static Nuke.Common.Tools.Slack.SlackTasks;
-using Nuke.Common.Tools.Slack;
 using System.IO;
-using Nuke.Common.Tools.Teams;
+using System.IO.Compression;
+using System.Linq;
+using System.Net.Http;
+using System.Text;
+using static Fallout.Common.ChangeLog.ChangelogTasks;
+using static Fallout.Common.Tools.Npm.NpmTasks;
+using static Fallout.Common.Tools.Slack.SlackTasks;
+using static Fallout.GitHub.GitHubTasks;
 
 [UnsetVisualStudioEnvironmentVariables]
-class Build : NukeBuild
+class Build : FalloutBuild
 {
-    /// Support plugins are available for:
-    ///   - JetBrains ReSharper        https://nuke.build/resharper
-    ///   - JetBrains Rider            https://nuke.build/rider
-    ///   - Microsoft VisualStudio     https://nuke.build/visualstudio
-    ///   - Microsoft VSCode           https://nuke.build/vscode
-
     public static int Main() => Execute<Build>(x => x.Clean);
 
-    [Parameter] readonly string Configuration = IsLocalBuild ? "Debug" : "Release";
-
-    [GitVersion(Framework = "netcoreapp3.1")] readonly GitVersion GitVersion;
     [GitRepository] readonly GitRepository GitRepository;
 
     AbsolutePath ChangeLogFile => RootDirectory / "CHANGELOG.md";
     AbsolutePath OutputDirectory => RootDirectory / "output";
 
-    [KeyVaultSettings(
+    [AzureKeyVaultConfiguration(
         BaseUrlParameterName = nameof(KeyVaultBaseUrl),
         ClientIdParameterName = nameof(KeyVaultClientId),
-        ClientSecretParameterName = nameof(KeyVaultClientSecret))]
-    readonly KeyVaultSettings KeyVaultSettings;
+        ClientSecretParameterName = nameof(KeyVaultClientSecret),
+        TenantIdParameterName = nameof(KeyVaultTenantId))]
+    readonly AzureKeyVaultConfiguration KeyVaultSettings;
     [Parameter] string KeyVaultBaseUrl;
     [Parameter] string KeyVaultClientId;
     [Parameter] string KeyVaultClientSecret;
-    [KeyVault] KeyVault KeyVault;
+    [Parameter] string KeyVaultTenantId;
+    [AzureKeyVault] AzureKeyVault KeyVault;
 
-    [KeyVaultSecret] string DanglCiCdSlackWebhookUrl;
-    [KeyVaultSecret("AntlrCalculatorDemo-WebDeployUsername")] string WebDeployUsername;
-    [KeyVaultSecret("AntlrCalculatorDemo-WebDeployPassword")] string WebDeployPassword;
-    [KeyVaultSecret] string GitHubAuthenticationToken;
-    [KeyVaultSecret] readonly string DanglCiCdTeamsWebhookUrl;
+    [AzureKeyVaultSecret] string DanglCiCdSlackWebhookUrl;
+    [AzureKeyVaultSecret("AntlrCalculatorDemo-WebDeployUsername")] string WebDeployUsername;
+    [AzureKeyVaultSecret("AntlrCalculatorDemo-WebDeployPassword")] string WebDeployPassword;
+    [AzureKeyVaultSecret] string GitHubAuthenticationToken;
+    [AzureKeyVaultSecret] readonly string DanglCiCdTeamsWebhookUrl;
     [Parameter] string AppServiceName = "antlr-calculator-demo";
+
+    bool IsJenkinsPullRequest => !string.IsNullOrEmpty(Jenkins.Instance?.ChangeId);
+
+    static bool IsMaster(string branch) => branch is "master" or "origin/master";
+
+    static GitVersion GetVersion() => GitVersionTasks.GitVersion(s => s
+        .SetFramework("net6.0")
+        .EnableNoCache()
+        .DisableProcessOutputLogging()).Result;
 
     protected override void OnTargetFailed(string target)
     {
@@ -83,11 +85,11 @@ class Build : NukeBuild
     Target Clean => _ => _
         .Executes(() =>
         {
-            DeleteDirectory(RootDirectory / "dist");
-            DeleteDirectory(RootDirectory / "demo" / "dist");
-            DeleteDirectory(RootDirectory / "coverage");
-            DeleteFile(RootDirectory / "karma-results.xml");
-            EnsureCleanDirectory(OutputDirectory);
+            (RootDirectory / "dist").DeleteDirectory();
+            (RootDirectory / "demo" / "dist").DeleteDirectory();
+            (RootDirectory / "coverage").DeleteDirectory();
+            (RootDirectory / "karma-results.xml").DeleteFile();
+            OutputDirectory.CreateOrCleanDirectory();
         });
 
     Target Test => _ => _
@@ -100,51 +102,50 @@ class Build : NukeBuild
 
     Target Publish => _ => _
         .DependsOn(Clean)
-        .OnlyWhenDynamic(() => Nuke.Common.CI.Jenkins.Jenkins.Instance == null
-            || Nuke.Common.CI.Jenkins.Jenkins.Instance.ChangeId == null)
+        .OnlyWhenStatic(() => !IsJenkinsPullRequest)
         .Executes(() =>
         {
+            var version = GetVersion();
             Npm("ci", RootDirectory);
             Npm("run build", RootDirectory);
             var distDirectory = RootDirectory / "dist";
-            CopyDirectoryRecursively(RootDirectory / "demo" / "dist", distDirectory);
-            CopyFile(RootDirectory / "README.md", distDirectory / "README.md");
-            CopyFile(RootDirectory / "LICENSE.md", distDirectory / "LICENSE.md");
-            CopyFile(RootDirectory / "CHANGELOG.md", distDirectory / "CHANGELOG.md");
-            CopyFile(RootDirectory / "package.json", distDirectory / "package.json");
-            Npm($"version {GitVersion.NuGetVersion}", distDirectory);
+            (RootDirectory / "demo" / "dist").Copy(distDirectory);
+            File.Copy(RootDirectory / "README.md", distDirectory / "README.md");
+            File.Copy(RootDirectory / "LICENSE.md", distDirectory / "LICENSE.md");
+            File.Copy(RootDirectory / "CHANGELOG.md", distDirectory / "CHANGELOG.md");
+            File.Copy(RootDirectory / "package.json", distDirectory / "package.json");
+            Npm($"version {version.NuGetVersion}", distDirectory);
 
-            var npmTag = GitVersion.BranchName.Equals("master") || GitVersion.BranchName.Equals("origin/master")
-            ? "latest"
-            : "next";
+            var npmTag = IsMaster(version.BranchName) ? "latest" : "next";
 
             Npm($"publish --tag={npmTag}", distDirectory);
 
             if (npmTag == "latest")
             {
-                SendTeamsMessage("New Release", $"New release available for antlr-calculator: {GitVersion.NuGetVersion}", false);
+                SendTeamsMessage("New Release", $"New release available for antlr-calculator: {version.NuGetVersion}", false);
             }
 
         });
 
     Target DeployDemo => _ => _
         .DependsOn(Clean)
-        .Requires(() => WebDeployUsername)
-        .Requires(() => WebDeployPassword)
-        .Requires(() => AppServiceName)
-        .Requires(() => DanglCiCdSlackWebhookUrl)
-        .OnlyWhenDynamic(() => Nuke.Common.CI.Jenkins.Jenkins.Instance == null
-            || Nuke.Common.CI.Jenkins.Jenkins.Instance.ChangeId == null)
+        .OnlyWhenStatic(() => !IsJenkinsPullRequest)
         .Executes(async () =>
         {
+            WebDeployUsername.NotNullOrWhiteSpace();
+            WebDeployPassword.NotNullOrWhiteSpace();
+            AppServiceName.NotNullOrWhiteSpace();
+            DanglCiCdSlackWebhookUrl.NotNullOrWhiteSpace();
+
+            var version = GetVersion();
             Npm("ci", RootDirectory);
             Npm("run build", RootDirectory);
-            WriteAllText(RootDirectory / "demo" / "index.html", ReadAllText(RootDirectory / "demo" / "index.html")
-                .Replace("@@APP_VERSION@@", GitVersion.NuGetVersion));
+            File.WriteAllText(RootDirectory / "demo" / "index.html", File.ReadAllText(RootDirectory / "demo" / "index.html")
+                .Replace("@@APP_VERSION@@", version.NuGetVersion));
 
             var base64Auth = Convert.ToBase64String(Encoding.Default.GetBytes($"{WebDeployUsername}:{WebDeployPassword}"));
             ZipFile.CreateFromDirectory(RootDirectory / "demo", OutputDirectory / "deployment.zip");
-            using (var memStream = new MemoryStream(ReadAllBytes(OutputDirectory / "deployment.zip")))
+            using (var memStream = new MemoryStream(File.ReadAllBytes(OutputDirectory / "deployment.zip")))
             {
                 memStream.Position = 0;
                 var content = new StreamContent(memStream);
@@ -153,37 +154,32 @@ class Build : NukeBuild
                 var requestUrl = $"https://{AppServiceName}.scm.azurewebsites.net/api/zipdeploy";
                 var response = await httpClient.PostAsync(requestUrl, content);
                 var responseString = await response.Content.ReadAsStringAsync();
-                Logger.Normal(responseString);
-                Logger.Normal("Deployment finished");
-                if (!response.IsSuccessStatusCode)
-                {
-                    ControlFlow.Fail("Deployment returned status code: " + response.StatusCode);
-                }
-                else
-                {
-                    await SendSlackMessageAsync(c => c
-                        .SetUsername("Dangl CI Build")
-                        .SetAttachments(new SlackMessageAttachment()
-                            .SetText($"A new version was deployed for antlr-calculator")
-                            .SetColor("good")
-                            .SetFields(new[]
-                            {
-                                        new SlackMessageField
-                                        ()
-                                        .SetTitle("Version")
-                                        .SetValue(GitVersion.NuGetVersion)
-                            })),
-                            DanglCiCdSlackWebhookUrl);
-                }
+                Log.Information("{DeploymentResponse}", responseString);
+                response.EnsureSuccessStatusCode();
+                Log.Information("Deployment finished");
+
+                await SendSlackMessageAsync(c => c
+                    .SetUsername("Dangl CI Build")
+                    .SetAttachments(new SlackMessageAttachment()
+                        .SetText("A new version was deployed for antlr-calculator")
+                        .SetColor("good")
+                        .SetFields(new[]
+                        {
+                                        new SlackMessageField()
+                                            .SetTitle("Version")
+                                            .SetValue(version.NuGetVersion)
+                        })),
+                    DanglCiCdSlackWebhookUrl);
             }
         });
 
     Target PublishGitHubRelease => _ => _
-        .Requires(() => GitHubAuthenticationToken)
-        .OnlyWhenDynamic(() => GitVersion.BranchName.Equals("master") || GitVersion.BranchName.Equals("origin/master"))
+        .OnlyWhenStatic(() => !IsJenkinsPullRequest && IsMaster(Jenkins.Instance?.BranchName ?? GitRepository.Branch))
         .Executes(async () =>
         {
-            var releaseTag = $"v{GitVersion.MajorMinorPatch}";
+            GitHubAuthenticationToken.NotNullOrWhiteSpace();
+            var version = GetVersion();
+            var releaseTag = $"v{version.MajorMinorPatch}";
 
             var changeLogSectionEntries = ExtractChangelogSectionNotes(ChangeLogFile);
             var latestChangeLog = changeLogSectionEntries
@@ -193,7 +189,7 @@ class Build : NukeBuild
             var repositoryInfo = GetGitHubRepositoryInfo(GitRepository);
 
             await PublishRelease(x => x
-                    .SetCommitSha(GitVersion.Sha)
+                    .SetCommitSha(version.Sha)
                     .SetReleaseNotes(completeChangeLog)
                     .SetRepositoryName(repositoryInfo.repositoryName)
                     .SetRepositoryOwner(repositoryInfo.gitHubOwner)

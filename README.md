@@ -23,8 +23,16 @@ You can find the .NET version here: https://github.com/GeorgDangl/Dangl.Calculat
 
 Clone this repository or just go with `npm install antlr-calculator`.
 
-To build from source, use Node.js 22.15 or later, run `npm ci`, then `npm run build`.
-Run `npm run test:ci` to test in headless Chrome. The build uses TypeScript 6
+### Build and test from source
+
+The Fallout build uses the .NET 10 SDK, Node.js 22.15 or later, and npm. Run `./build.sh Test`
+on Linux or macOS, or `.\build.ps1 Test` on Windows. The test target uses
+Chrome Headless and writes a JUnit report to `karma-results.xml`.
+Versioned publishing and deployment also require the .NET 6 runtime for
+GitVersion and a full Git checkout with tags and the `master` branch ref.
+
+Alternatively, run `npm ci` and `npm run build` to build directly, or
+`npm run test:ci` to test in headless Chrome. The build uses TypeScript 6
 because `ts-loader` still requires the JavaScript compiler API removed in TypeScript 7.
 
 ## JavaScript
