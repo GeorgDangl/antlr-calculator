@@ -8,7 +8,8 @@ module.exports = function (config) {
         preprocessors: {
           'src/**/*.spec.ts': ['webpack'],
         },
-        reporters: ['junit'],
+        // kjhtml also installs the Jasmine 7 browser bootstrap.
+        reporters: ['junit', 'kjhtml'],
         browsers: ['ChromeHeadless'],
         singleRun: true,
         webpack: require('./webpack-test.config.js'),
