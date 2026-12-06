@@ -110,14 +110,15 @@
   "allOf": [
     {
       "properties": {
-        "AppServiceName": {
-          "type": "string"
-        },
         "DanglCiCdSlackWebhookUrl": {
           "type": "string"
         },
         "DanglCiCdTeamsWebhookUrl": {
           "type": "string"
+        },
+        "DemoStorageAccount": {
+          "type": "string",
+          "description": "Azure Storage account hosting the demo website"
         },
         "GitHubAuthenticationToken": {
           "type": "string"
@@ -135,12 +136,6 @@
           "type": "string"
         },
         "KeyVaultTenantId": {
-          "type": "string"
-        },
-        "WebDeployPassword": {
-          "type": "string"
-        },
-        "WebDeployUsername": {
           "type": "string"
         }
       }

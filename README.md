@@ -35,6 +35,20 @@ Alternatively, run `npm ci` and `npm run build` to build directly, or
 `npm run test:ci` to test in headless Chrome. The build uses TypeScript 6
 because `ts-loader` still requires the JavaScript compiler API removed in TypeScript 7.
 
+### Deploy the demo to Azure Blob Storage
+
+1. Enable **Static website** on the target storage account and set the index document to
+   `index.html`. Azure creates the `$web` container and provides a public HTTPS website endpoint.
+2. Grant the service principal Jenkins already uses for Key Vault **Storage Blob Data Contributor**
+   scoped to `$web`. The build uses the existing `KeyVaultTenantId`, `KeyVaultClientId`, and
+   `KeyVaultClientSecret` settings to request a Microsoft Entra token for Azure Storage.
+3. Set the `DEMO_STORAGE_ACCOUNT` Jenkins build parameter to the account name. Jenkins passes
+   it to `DeployDemo` as `--DemoStorageAccount`. The target uploads the versioned site files
+   to the root of `$web` using the Blob REST API. Neither Azure CLI nor AzCopy is required.
+4. Verify that the website endpoint loads the page, assets, and calculator before changing DNS.
+   To keep `https://antlr-calculator.dangl.me`, use a TLS-capable frontend such as Azure Front
+   Door with the static website endpoint as its origin.
+
 ## JavaScript
 
 Just reference `dist/bundle.js` and the global variable `antlrCalc` is available.

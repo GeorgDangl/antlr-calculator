@@ -33,6 +33,9 @@ pipeline {
             }
         }
         stage ('Deploy Demo') {
+            when {
+                not { changeRequest() }
+            }
             steps {
                 powershell './build.cmd DeployDemo'
             }
