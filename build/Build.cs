@@ -50,6 +50,7 @@ class Build : FalloutBuild
     [AzureKeyVaultSecret] string DanglCiCdSlackWebhookUrl;
     [AzureKeyVaultSecret] string GitHubAuthenticationToken;
     [AzureKeyVaultSecret] readonly string DanglCiCdTeamsWebhookUrl;
+    [AzureKeyVaultSecret("NpmDanglJenkinsAccessToken")] readonly string NpmAccessToken;
     [Parameter("Azure Storage account hosting the demo website")] readonly string DemoStorageAccount = "antlrcalculatordemo";
 
     bool IsJenkinsPullRequest => !string.IsNullOrEmpty(Jenkins.Instance?.ChangeId);
@@ -105,6 +106,7 @@ class Build : FalloutBuild
     Target Publish => _ => _
         .DependsOn(Clean)
         .OnlyWhenStatic(() => !IsJenkinsPullRequest)
+        .Requires(() => NpmAccessToken)
         .Executes(() =>
         {
             var version = GetVersion();
@@ -120,7 +122,7 @@ class Build : FalloutBuild
 
             var npmTag = IsMaster(version.BranchName) ? "latest" : "next";
 
-            Npm($"publish --tag={npmTag}", distDirectory);
+            PublishNpmPackage(distDirectory, NpmAccessToken, npmTag);
 
             if (npmTag == "latest")
             {
@@ -128,6 +130,20 @@ class Build : FalloutBuild
             }
 
         });
+
+    static void PublishNpmPackage(AbsolutePath packageDirectory, string accessToken, string tag)
+    {
+        var npmrcPath = packageDirectory / ".npmrc";
+        try
+        {
+            npmrcPath.WriteAllText($"registry=https://registry.npmjs.org/\n//registry.npmjs.org/:_authToken={accessToken}\n");
+            Npm($"publish --access public --tag={tag}", packageDirectory);
+        }
+        finally
+        {
+            npmrcPath.DeleteFile();
+        }
+    }
 
     Target DeployDemo => _ => _
         .DependsOn(Clean)
