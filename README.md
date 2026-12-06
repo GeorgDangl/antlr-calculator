@@ -23,6 +23,10 @@ You can find the .NET version here: https://github.com/GeorgDangl/Dangl.Calculat
 
 Clone this repository or just go with `npm install antlr-calculator`.
 
+To build from source, use Node.js 22.15 or later, run `npm ci`, then `npm run build`.
+Run `npm run test:ci` to test in headless Chrome. The build uses TypeScript 6
+because `ts-loader` still requires the JavaScript compiler API removed in TypeScript 7.
+
 ## JavaScript
 
 Just reference `dist/bundle.js` and the global variable `antlrCalc` is available.
